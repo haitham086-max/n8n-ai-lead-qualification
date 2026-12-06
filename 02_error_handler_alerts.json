@@ -1,0 +1,147 @@
+{
+  "id": "OpsErrAlert00002",
+  "name": "Ops | Global Error Alert & Logger",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Global Error Handler\nAttach this workflow in **Settings -> Error Workflow** on `Lead Ops | AI Enrichment & ICP Qualification`.\n- Captures any unhandled runtime failure\n- Formats failed node + message + direct execution link\n- Logs to `Error_Log` tab & pings `#ops-alerts` on Slack",
+        "height": 340,
+        "width": 980,
+        "color": 1
+      },
+      "id": "note-err-01",
+      "name": "Sticky Note - Error Handler",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-260, 120]
+    },
+    {
+      "parameters": {},
+      "id": "node-err-trigger-01",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [-180, 280]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalize n8n error payload so Slack & Sheets get clean fields\nconst payload = $input.first().json;\nconst exec = payload.execution || {};\nconst wf = payload.workflow || {};\nconst err = exec.error || {};\n\nreturn [{\n  json: {\n    timestamp: new Date().toISOString(),\n    workflow_name: wf.name || 'Unknown Workflow',\n    workflow_id: wf.id || 'N/A',\n    execution_id: exec.id || 'N/A',\n    execution_url: exec.url || 'N/A',\n    failed_node: exec.lastNodeExecuted || 'Unknown Node',\n    error_message: String(err.message || 'No error message provided').slice(0, 500),\n    mode: exec.mode || 'unknown'\n  }\n}];"
+      },
+      "id": "node-err-format-02",
+      "name": "Format Error Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [60, 280]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "REPLACE_SLACK_OPS_ALERTS_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "=:rotating_light: *n8n Workflow Failure*\n*Workflow:* {{ $json.workflow_name }}\n*Failed Node:* `{{ $json.failed_node }}`\n*Error:* {{ $json.error_message }}\n*Execution:* {{ $json.execution_url }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "node-err-slack-03",
+      "name": "Slack - Ops Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [340, 200],
+      "credentials": {
+        "slackApi": {
+          "id": "REPLACE_CRED_SLACK",
+          "name": "Slack - Sales Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Error_Log",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "timestamp": "={{ $json.timestamp }}",
+            "workflow_name": "={{ $json.workflow_name }}",
+            "failed_node": "={{ $json.failed_node }}",
+            "error_message": "={{ $json.error_message }}",
+            "execution_id": "={{ $json.execution_id }}",
+            "execution_url": "={{ $json.execution_url }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "node-err-sheets-04",
+      "name": "Log Error to Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [340, 360],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_CRED_GSHEETS",
+          "name": "Google Sheets - Ops Account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format Error Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Error Payload": {
+      "main": [
+        [
+          {
+            "node": "Slack - Ops Alert",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Error to Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "a1b2c3d4-0002-4a00-9000-000000000002",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "Ops"
+    },
+    {
+      "name": "Error Handling"
+    }
+  ]
+}

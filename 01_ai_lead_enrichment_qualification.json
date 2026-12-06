@@ -1,0 +1,723 @@
+{
+  "id": "LeadOpsQual00001",
+  "name": "Lead Ops | AI Enrichment & ICP Qualification",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 1. Intake & Guardrails\nReceives website form submissions via Webhook.\n- Returns `200 OK` immediately so the form never hangs\n- Normalizes fields & detects personal/free email domains\n- Checks Google Sheets CRM to skip duplicate leads",
+        "height": 420,
+        "width": 940,
+        "color": 4
+      },
+      "id": "note-intake-01",
+      "name": "Sticky Note - Intake",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-640, 120]
+    },
+    {
+      "parameters": {
+        "content": "## 2. Company Enrichment\nOnly scrapes corporate domains (skips gmail/yahoo/etc.).\n- Uses `continueRegularOutput` on HTTP errors so Cloudflare or timeouts don't kill the run\n- Strips scripts/styles and caps text at ~5,500 chars to keep token cost low",
+        "height": 420,
+        "width": 760,
+        "color": 5
+      },
+      "id": "note-enrich-02",
+      "name": "Sticky Note - Enrichment",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [340, 120]
+    },
+    {
+      "parameters": {
+        "content": "## 3. AI Scoring & Outreach Draft\nScores lead 0-100 against our ICP rubric and drafts a tailored 3-sentence intro email.\n- Safe JSON parser strips accidental markdown fences\n- Enforces valid `hot | warm | cold` tier fallback",
+        "height": 420,
+        "width": 560,
+        "color": 6
+      },
+      "id": "note-ai-03",
+      "name": "Sticky Note - AI",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1140, 120]
+    },
+    {
+      "parameters": {
+        "content": "## 4. CRM Sync & Tier Routing\n- **Hot (>=75):** Upsert CRM + Instant Slack alert + Personalized Email\n- **Warm (45-74):** Upsert CRM + Personalized Nurture Email\n- **Cold (<45):** Log to CRM quietly (no sales ping)",
+        "height": 640,
+        "width": 960,
+        "color": 3
+      },
+      "id": "note-route-04",
+      "name": "Sticky Note - Routing",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1740, 40]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "inbound-lead-v1",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "id": "node-webhook-01",
+      "name": "Webhook - Lead Form",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-580, 280],
+      "webhookId": "inbound-lead-v1-hook"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"ok\": true,\n  \"message\": \"Lead received and queued for processing\",\n  \"received_at\": \"{{ $now.toISO() }}\"\n}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "node-respond-02",
+      "name": "Ack Webhook (200)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [-360, 180]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalize incoming payload from Typeform / Webflow / custom HTML form\nconst raw = $input.first().json.body || $input.first().json;\n\nconst fullName = String(raw.full_name || raw.name || '').trim();\nconst firstName = fullName ? fullName.split(/\\s+/)[0] : 'there';\nconst email = String(raw.email || '').trim().toLowerCase();\nconst company = String(raw.company || '').trim();\nconst role = String(raw.role || raw.job_title || '').trim();\nconst teamSize = String(raw.team_size || '').trim();\nconst budget = String(raw.budget || '').trim();\nconst message = String(raw.message || raw.notes || '').trim();\nconst source = String(raw.source || 'website_form').trim();\n\n// Basic email sanity check\nconst emailValid = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email);\nconst domain = emailValid ? email.split('@')[1] : '';\n\n// Free/disposable providers shouldn't trigger company website scraping\nconst freeProviders = new Set([\n  'gmail.com', 'googlemail.com', 'yahoo.com', 'hotmail.com',\n  'outlook.com', 'live.com', 'icloud.com', 'proton.me',\n  'protonmail.com', 'aol.com', 'mailinator.com', 'tempmail.com'\n]);\n\nlet websiteUrl = String(raw.website || '').trim();\nif (!websiteUrl && domain && !freeProviders.has(domain)) {\n  websiteUrl = `https://${domain}`;\n}\nif (websiteUrl && !/^https?:\\/\\//i.test(websiteUrl)) {\n  websiteUrl = `https://${websiteUrl}`;\n}\n\nconst isBusinessEmail = Boolean(domain) && !freeProviders.has(domain);\nconst canScrapeWebsite = Boolean(websiteUrl);\n\nreturn [{\n  json: {\n    lead_id: `LD-${Date.now().toString(36).toUpperCase()}`,\n    received_at: new Date().toISOString(),\n    full_name: fullName || 'Unknown',\n    first_name: firstName,\n    email,\n    email_valid: emailValid,\n    is_business_email: isBusinessEmail,\n    domain,\n    company: company || (isBusinessEmail ? domain.split('.')[0] : 'Not provided'),\n    role: role || 'Not specified',\n    team_size: teamSize || 'Unknown',\n    budget: budget || 'Not specified',\n    message: message || 'No message provided',\n    source,\n    website_url: websiteUrl,\n    can_scrape_website: canScrapeWebsite\n  }\n}];"
+      },
+      "id": "node-normalize-03",
+      "name": "Normalize & Validate Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-360, 340]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-email-valid",
+              "leftValue": "={{ $json.email_valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-valid-email-04",
+      "name": "Valid Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [-140, 340]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Leads_CRM",
+          "mode": "name"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "email",
+              "lookupValue": "={{ $json.email }}"
+            }
+          ]
+        },
+        "options": {
+          "returnFirstMatch": true
+        }
+      },
+      "id": "node-check-dup-05",
+      "name": "Lookup Lead in CRM",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [60, 340],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_CRED_GSHEETS",
+          "name": "Google Sheets - Ops Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-new-lead",
+              "leftValue": "={{ $json.email }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "empty"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-is-new-06",
+      "name": "Is New Lead?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [240, 340]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-has-site",
+              "leftValue": "={{ $('Normalize & Validate Lead').item.json.can_scrape_website }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-can-scrape-07",
+      "name": "Has Company Website?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [440, 340]
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Normalize & Validate Lead').item.json.website_url }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": true,
+              "maxRedirects": 4
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": false,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 10000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (compatible; LeadEnricherBot/1.0)"
+            },
+            {
+              "name": "Accept",
+              "value": "text/html,application/xhtml+xml"
+            }
+          ]
+        }
+      },
+      "id": "node-fetch-site-08",
+      "name": "Fetch Company Homepage",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [660, 260],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Strip noisy HTML tags so we don't burn LLM tokens on CSS/JS/SVGs\nconst lead = $('Normalize & Validate Lead').first().json;\nconst rawHtml = $input.first().json.data || '';\n\nif (!rawHtml || typeof rawHtml !== 'string') {\n  return [{\n    json: {\n      ...lead,\n      website_scraped: false,\n      site_title: '',\n      site_meta_description: '',\n      site_excerpt: 'Website could not be fetched (blocked, timeout, or unavailable). Score using form data only.'\n    }\n  }];\n}\n\nconst titleMatch = rawHtml.match(/<title[^>]*>([\\s\\S]*?)<\\/title>/i);\nconst metaMatch = rawHtml.match(/<meta[^>]+name=[\"']description[\"'][^>]+content=[\"']([^\"']*)[\"']/i)\n  || rawHtml.match(/<meta[^>]+content=[\"']([^\"']*)[\"'][^>]+name=[\"']description[\"']/i);\n\nconst cleanText = rawHtml\n  .replace(/<script[\\s\\S]*?<\\/script>/gi, ' ')\n  .replace(/<style[\\s\\S]*?<\\/style>/gi, ' ')\n  .replace(/<svg[\\s\\S]*?<\\/svg>/gi, ' ')\n  .replace(/<noscript[\\s\\S]*?<\\/noscript>/gi, ' ')\n  .replace(/<[^>]+>/g, ' ')\n  .replace(/&nbsp;/g, ' ')\n  .replace(/&amp;/g, '&')\n  .replace(/\\s+/g, ' ')\n  .trim()\n  .slice(0, 5500);\n\nreturn [{\n  json: {\n    ...lead,\n    website_scraped: cleanText.length > 80,\n    site_title: titleMatch ? titleMatch[1].trim().slice(0, 160) : '',\n    site_meta_description: metaMatch ? metaMatch[1].trim().slice(0, 300) : '',\n    site_excerpt: cleanText || 'No readable text extracted.'\n  }\n}];"
+      },
+      "id": "node-clean-html-09",
+      "name": "Extract Clean Site Copy",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 260]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Fallback when lead used a personal email and didn't share a website\nconst lead = $('Normalize & Validate Lead').first().json;\n\nreturn [{\n  json: {\n    ...lead,\n    website_scraped: false,\n    site_title: '',\n    site_meta_description: '',\n    site_excerpt: 'No company website provided (personal email). Evaluate based on form details.'\n  }\n}];"
+      },
+      "id": "node-no-site-10",
+      "name": "Skip Scrape (Form Only)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 420]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: 'gpt-4o-mini',\n  temperature: 0.2,\n  response_format: { type: 'json_object' },\n  messages: [\n    {\n      role: 'system',\n      content: 'You are a B2B RevOps analyst qualifying inbound leads for an automation agency. Return ONLY valid JSON with keys: score (integer 0-100), tier (\"hot\" | \"warm\" | \"cold\"), industry (string), company_summary (1-2 sentences), pain_points (array of up to 3 short strings), score_reason (1 concise sentence), recommended_next_step (string), email_subject (short, human, no hype), email_body (3-4 natural sentences personalized to their company & message, plain text, no placeholders like [Your Name], sign off as \"Alex\"). Rubric: +30 B2B company fit, +25 clear automation pain point, +25 decision maker role (Founder/CEO/COO/VP/Head/Ops), +20 healthy budget or team >= 5. Hot >= 75, Warm 45-74, Cold < 45.'\n    },\n    {\n      role: 'user',\n      content: `Lead details:\\nName: ${$json.full_name}\\nEmail: ${$json.email} (business: ${$json.is_business_email})\\nCompany: ${$json.company}\\nRole: ${$json.role}\\nTeam size: ${$json.team_size}\\nBudget: ${$json.budget}\\nMessage: ${$json.message}\\n\\nWebsite title: ${$json.site_title}\\nMeta description: ${$json.site_meta_description}\\nWebsite copy:\\n${$json.site_excerpt}`\n    }\n  ]\n}) }}",
+        "options": {
+          "timeout": 25000
+        }
+      },
+      "id": "node-ai-score-11",
+      "name": "AI - Qualify & Draft Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1220, 340],
+      "credentials": {
+        "openAiApi": {
+          "id": "REPLACE_CRED_OPENAI",
+          "name": "OpenAI - Production Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Defensive JSON parser so malformed LLM responses never break downstream nodes\nlet lead;\ntry {\n  lead = $('Extract Clean Site Copy').first().json;\n} catch (e) {\n  lead = $('Skip Scrape (Form Only)').first().json;\n}\n\nconst rawContent = $input.first().json?.choices?.[0]?.message?.content || '{}';\nconst cleaned = rawContent\n  .replace(/^```json\\s*/i, '')\n  .replace(/^```\\s*/i, '')\n  .replace(/```$/i, '')\n  .trim();\n\nlet ai;\ntry {\n  ai = JSON.parse(cleaned);\n} catch (err) {\n  ai = {\n    score: 50,\n    tier: 'warm',\n    industry: 'Unknown',\n    company_summary: 'Manual review needed (AI response parse fallback).',\n    pain_points: [],\n    score_reason: 'Fallback score assigned due to JSON parse error.',\n    recommended_next_step: 'Manual review by sales rep',\n    email_subject: `Quick follow-up on your inquiry, ${lead.first_name}`,\n    email_body: `Hi ${lead.first_name},\\n\\nThanks for reaching out about ${lead.company}. I took a quick look at your note and would love to learn a bit more about your current workflow.\\n\\nAre you free for a quick 15-minute chat this week?\\n\\nBest,\\nAlex`\n  };\n}\n\nconst score = Math.max(0, Math.min(100, Number(ai.score) || 0));\nconst tier = score >= 75 ? 'hot' : (score >= 45 ? 'warm' : 'cold');\n\nreturn [{\n  json: {\n    ...lead,\n    ai_score: score,\n    ai_tier: tier,\n    ai_industry: String(ai.industry || 'Unknown'),\n    ai_company_summary: String(ai.company_summary || ''),\n    ai_pain_points: Array.isArray(ai.pain_points) ? ai.pain_points.join(' | ') : '',\n    ai_score_reason: String(ai.score_reason || ''),\n    ai_next_step: String(ai.recommended_next_step || ''),\n    outreach_subject: String(ai.email_subject || `Following up, ${lead.first_name}`),\n    outreach_body: String(ai.email_body || ''),\n    crm_status: tier === 'hot' ? 'Qualified - Hot' : (tier === 'warm' ? 'Nurture - Warm' : 'Disqualified - Cold')\n  }\n}];"
+      },
+      "id": "node-parse-ai-12",
+      "name": "Parse & Guard AI Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1460, 340]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Leads_CRM",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "lead_id": "={{ $json.lead_id }}",
+            "received_at": "={{ $json.received_at }}",
+            "full_name": "={{ $json.full_name }}",
+            "email": "={{ $json.email }}",
+            "company": "={{ $json.company }}",
+            "role": "={{ $json.role }}",
+            "team_size": "={{ $json.team_size }}",
+            "budget": "={{ $json.budget }}",
+            "website_url": "={{ $json.website_url }}",
+            "ai_score": "={{ $json.ai_score }}",
+            "ai_tier": "={{ $json.ai_tier }}",
+            "ai_industry": "={{ $json.ai_industry }}",
+            "ai_company_summary": "={{ $json.ai_company_summary }}",
+            "ai_pain_points": "={{ $json.ai_pain_points }}",
+            "ai_score_reason": "={{ $json.ai_score_reason }}",
+            "crm_status": "={{ $json.crm_status }}",
+            "source": "={{ $json.source }}"
+          },
+          "matchingColumns": ["email"]
+        },
+        "options": {}
+      },
+      "id": "node-upsert-crm-13",
+      "name": "Upsert Lead in CRM",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1820, 340],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_CRED_GSHEETS",
+          "name": "Google Sheets - Ops Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $('Parse & Guard AI Output').item.json.ai_tier }}",
+                    "rightValue": "hot",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Hot (>=75)"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $('Parse & Guard AI Output').item.json.ai_tier }}",
+                    "rightValue": "warm",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Warm (45-74)"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $('Parse & Guard AI Output').item.json.ai_tier }}",
+                    "rightValue": "cold",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Cold (<45)"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "node-route-tier-14",
+      "name": "Route by Lead Tier",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [2060, 340]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "REPLACE_SLACK_HOT_LEADS_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "=:fire: *New Hot Lead ({{ $('Parse & Guard AI Output').item.json.ai_score }}/100)*\n*Name:* {{ $('Parse & Guard AI Output').item.json.full_name }} ({{ $('Parse & Guard AI Output').item.json.role }})\n*Company:* {{ $('Parse & Guard AI Output').item.json.company }} — {{ $('Parse & Guard AI Output').item.json.website_url }}\n*Budget / Team:* {{ $('Parse & Guard AI Output').item.json.budget }} | {{ $('Parse & Guard AI Output').item.json.team_size }}\n*Why Hot:* {{ $('Parse & Guard AI Output').item.json.ai_score_reason }}\n*Summary:* {{ $('Parse & Guard AI Output').item.json.ai_company_summary }}\n*Next Step:* {{ $('Parse & Guard AI Output').item.json.ai_next_step }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "node-slack-hot-15",
+      "name": "Slack - Hot Lead Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [2360, 160],
+      "credentials": {
+        "slackApi": {
+          "id": "REPLACE_CRED_SLACK",
+          "name": "Slack - Sales Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('Parse & Guard AI Output').item.json.email }}",
+        "subject": "={{ $('Parse & Guard AI Output').item.json.outreach_subject }}",
+        "emailType": "text",
+        "message": "={{ $('Parse & Guard AI Output').item.json.outreach_body }}\n\nIf it's easier, you can grab a 15-min slot directly here: https://cal.com/your-agency/discovery",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "node-gmail-hot-16",
+      "name": "Gmail - Send VIP Intro",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [2360, 320],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_CRED_GMAIL",
+          "name": "Gmail - Sales Inbox"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "operation": "create",
+        "subject": "={{ $('Parse & Guard AI Output').item.json.outreach_subject }}",
+        "emailType": "text",
+        "message": "={{ $('Parse & Guard AI Output').item.json.outreach_body }}",
+        "options": {
+          "sendTo": "={{ $('Parse & Guard AI Output').item.json.email }}"
+        }
+      },
+      "id": "node-gmail-warm-17",
+      "name": "Gmail - Save Nurture Draft",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [2360, 480],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_CRED_GMAIL",
+          "name": "Gmail - Sales Inbox"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "node-noop-cold-18",
+      "name": "Cold Lead (Logged Only)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [2360, 620]
+    }
+  ],
+  "connections": {
+    "Webhook - Lead Form": {
+      "main": [
+        [
+          {
+            "node": "Ack Webhook (200)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Normalize & Validate Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize & Validate Lead": {
+      "main": [
+        [
+          {
+            "node": "Valid Email?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid Email?": {
+      "main": [
+        [
+          {
+            "node": "Lookup Lead in CRM",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Lookup Lead in CRM": {
+      "main": [
+        [
+          {
+            "node": "Is New Lead?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is New Lead?": {
+      "main": [
+        [
+          {
+            "node": "Has Company Website?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Has Company Website?": {
+      "main": [
+        [
+          {
+            "node": "Fetch Company Homepage",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skip Scrape (Form Only)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Company Homepage": {
+      "main": [
+        [
+          {
+            "node": "Extract Clean Site Copy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Clean Site Copy": {
+      "main": [
+        [
+          {
+            "node": "AI - Qualify & Draft Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip Scrape (Form Only)": {
+      "main": [
+        [
+          {
+            "node": "AI - Qualify & Draft Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI - Qualify & Draft Email": {
+      "main": [
+        [
+          {
+            "node": "Parse & Guard AI Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse & Guard AI Output": {
+      "main": [
+        [
+          {
+            "node": "Upsert Lead in CRM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Lead in CRM": {
+      "main": [
+        [
+          {
+            "node": "Route by Lead Tier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Lead Tier": {
+      "main": [
+        [
+          {
+            "node": "Slack - Hot Lead Alert",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Gmail - Send VIP Intro",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gmail - Save Nurture Draft",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Cold Lead (Logged Only)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "OpsErrAlert00002"
+  },
+  "versionId": "a1b2c3d4-0001-4a00-9000-000000000001",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "Lead Ops"
+    },
+    {
+      "name": "Production"
+    }
+  ]
+}

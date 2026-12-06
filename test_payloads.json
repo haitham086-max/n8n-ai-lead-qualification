@@ -1,0 +1,35 @@
+{
+  "hot_lead": {
+    "full_name": "Marcus Vance",
+    "email": "marcus@linear.app",
+    "company": "Linear",
+    "role": "VP of Operations",
+    "team_size": "50+",
+    "budget": "$7,500+",
+    "website": "https://linear.app",
+    "message": "We get around 180 inbound demo requests a week and our SDRs spend hours manually researching companies before replying. Looking to automate lead enrichment, ICP scoring, and Slack routing.",
+    "source": "website_contact"
+  },
+  "warm_lead": {
+    "full_name": "Nadia Benali",
+    "email": "nadia@atlasstudio.co",
+    "company": "Atlas Digital Studio",
+    "role": "Project Manager",
+    "team_size": "5-20",
+    "budget": "$1,000 - $3,000",
+    "website": "https://stripe.com",
+    "message": "Exploring ways to connect our Typeform inquiries to Google Sheets and send automatic follow-ups when clients forget to book a call.",
+    "source": "linkedin_ad"
+  },
+  "cold_lead": {
+    "full_name": "Karim Test",
+    "email": "karim.student99@gmail.com",
+    "company": "",
+    "role": "Student",
+    "team_size": "1-4",
+    "budget": "Under $1,000",
+    "website": "",
+    "message": "Hi, I'm learning automation for a university project and wanted to see how your pricing works.",
+    "source": "organic_search"
+  }
+}
